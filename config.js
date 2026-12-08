@@ -1,136 +1,216 @@
 // Controle de Despesas de Viagem - Configuração Supabase
-// Inicialização do cliente Supabase via CDN para sincronização em tempo real
-
+// Preencha com a URL e a Publishable/Anon Key do seu projeto Supabase
 const SUPABASE_URL = 'https://clzpyyekarwqwnowswdw.supabase.co';
 const SUPABASE_ANON_KEY = 'sb_publishable_SlWANJQVi5YSi5gFMu_-mg_uJuz-Sse';
 
-if (!SUPABASE_URL || !SUPABASE_ANON_KEY) {
-  console.warn('⚠️ Configure SUPABASE_URL e SUPABASE_ANON_KEY em config.js');
-}
-
-// Inicializar cliente Supabase (v2)
-import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
-
-const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
-
-// --- Funções de Query Helpers ---
-
-async function getParticipants() {
-  const { data, error } = await supabase.from('participants').select('*');
-  if (error) throw new Error('Erro ao buscar participantes: ' + error.message);
-  return data || [];
-}
-
-async function createParticipant(name) {
-  const { data, error } = await supabase.from('participants').insert([{ name }]).select();
-  if (error) throw new Error('Erro ao criar participante: ' + error.message);
-  return data[0] || null;
-}
-
-async function updateParticipant(id, newName) {
-  const { error } = await supabase.from('participants').update({ name: newName }).eq('id', id);
-  if (error) throw new Error('Erro ao atualizar participante: ' + error.message);
-}
-
-async function deleteParticipant(id) {
-  const { error } = await supabase.from('participants').delete().match({ id });
-  if (error) throw new Error('Erro ao excluir participante: ' + error.message);
-}
-
-// --- Funções para Expenses ---
-
-async function getExpenses(participantId = null, startDate = null, endDate = null) {
-  let query = supabase.from('expenses').select(`
-    *,
-    participants!inner(id, name),
-    expense_splits(payee_id) -- para saber quem pagou e quem participou
-  `);
-
-  // Filtros opcionais
-  if (startDate || endDate) {
-    query = query.range('expense_date', startDate, endDate);
+(function initSupabase() {
+  if (!SUPABASE_URL || !SUPABASE_ANON_KEY || SUPABASE_URL.includes('SUA_SUPABASE')) {
+    console.warn('Configure SUPABASE_URL e SUPABASE_ANON_KEY em config.js');
+    window.supabaseClient = null;
+    return;
   }
 
-  const { data, error } = await query;
-  if (error) throw new Error('Erro ao buscar despesas: ' + error.message);
-  
-  // Ordenar por expense_date desc
-  return data.sort((a, b) => new Date(b.expense_date) - new Date(a.expense_date));
-}
+  if (!window.supabase || typeof window.supabase.createClient !== 'function') {
+    console.error('SDK do Supabase não foi carregado. Verifique a tag <script> no index.html.');
+    window.supabaseClient = null;
+    return;
+  }
 
-async function createExpense(description, amount, expenseDate, paidBy) {
-  const { data, error } = await supabase.from('expenses').insert([{
-    description,
-    amount: parseFloat(amount).toFixed(2), // Converter para string com 2 casas decimais
-    expense_date: expenseDate.toISOString().split('T')[0],
-    paid_by: paidBy.id
-  }]).select();
+  window.supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+})();
 
-  if (error) throw new Error('Erro ao criar gasto: ' + error.message);
-  
-  return data[0] || null;
-}
+// --- Utilitários Monetários (Centavos Inteiros) ---
 
-async function updateExpense(id, description, amount, expenseDate, paidBy) {
-  const { error } = await supabase.from('expenses').update({
-    description,
-    amount: parseFloat(amount).toFixed(2),
-    expense_date: expenseDate.toISOString().split('T')[0],
-    paid_by: paidBy.id
-  }).eq('id', id);
+window.toCentavos = function(valor) {
+  if (typeof valor === 'number') {
+    return Number.isFinite(valor) ? Math.round(valor * 100) : 0;
+  }
+  const limpo = String(valor || '')
+    .replace(/R\$/gi, '')
+    .replace(/\s+/g, '')
+    .replace(/\./g, '')
+    .replace(',', '.');
+  const num = parseFloat(limpo);
+  return Number.isFinite(num) ? Math.round(num * 100) : 0;
+};
 
-  if (error) throw new Error('Erro ao atualizar gasto: ' + error.message);
-}
+window.fromCentavos = function(centavos) {
+  return (Math.round(Number(centavos) || 0) / 100).toFixed(2);
+};
 
-async function deleteExpense(id) {
-  const { error } = await supabase.from('expenses').delete().match({ id });
-  if (error) throw new Error('Erro ao excluir gasto: ' + error.message);
-}
+window.formatCurrency = function(valorReais) {
+  const num = Number(valorReais) || 0;
+  return new Intl.NumberFormat('pt-BR', {
+    style: 'currency',
+    currency: 'BRL'
+  }).format(num);
+};
 
-// --- Funções para Expense Splits ---
+window.formatCentavos = function(centavos) {
+  return window.formatCurrency((Math.round(Number(centavos) || 0)) / 100);
+};
 
-async function getExpenseSplit(expenseId) {
-  const { data, error } = await supabase.from('expense_splits').select('*')
-    .eq('expense_id', expenseId);
+window.escapeHtml = function(text) {
+  const map = {
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    '"': '&quot;',
+    "'": '&#039;'
+  };
+  return String(text || '').replace(/[&<>"']/g, m => map[m]);
+};
 
-  if (error) throw new Error('Erro ao buscar splits: ' + error.message);
-  
+window.formatDateBR = function(dateStr) {
+  if (!dateStr) return '';
+  const parts = String(dateStr).split('T')[0].split('-');
+  if (parts.length !== 3) return dateStr;
+  return `${parts[2]}/${parts[1]}/${parts[0]}`;
+};
+
+window.showToast = function(message, type = 'success') {
+  const container = document.getElementById('toast-container');
+  if (!container || !message) return;
+
+  const bgClass =
+    type === 'success'
+      ? 'bg-emerald-600'
+      : type === 'error'
+      ? 'bg-red-600'
+      : type === 'warning'
+      ? 'bg-amber-600'
+      : 'bg-sky-600';
+
+  const toast = document.createElement('div');
+  toast.className = `toast-enter px-4 py-3 rounded-xl shadow-lg text-white text-sm font-medium ${bgClass}`;
+  toast.textContent = message;
+  container.appendChild(toast);
+
+  setTimeout(() => {
+    toast.style.opacity = '0';
+    toast.style.transition = 'opacity 0.3s ease';
+    setTimeout(() => toast.remove(), 300);
+  }, 3500);
+};
+
+// --- Camada de Acesso ao Banco (Supabase) ---
+
+window.getParticipants = async function() {
+  if (!window.supabaseClient) return [];
+  const { data, error } = await window.supabaseClient
+    .from('participants')
+    .select('*')
+    .order('name', { ascending: true });
+  if (error) throw new Error('Erro ao buscar participantes: ' + error.message);
   return data || [];
-}
+};
 
-async function createExpenseSplit(expenseId, participantId) {
-  const { data, error } = await supabase.from('expense_splits').insert([{
-    expense_id: expenseId,
-    participant_id: participantId
-  }]).select();
+window.createParticipant = async function(name) {
+  if (!window.supabaseClient) throw new Error('Supabase não configurado.');
+  const { data, error } = await window.supabaseClient
+    .from('participants')
+    .insert([{ name: String(name).trim() }])
+    .select();
+  if (error) throw new Error('Erro ao criar participante: ' + error.message);
+  return data ? data[0] : null;
+};
 
-  if (error) throw new Error('Erro ao criar split: ' + error.message);
-  
-  return data[0] || null;
-}
+window.updateParticipant = async function(id, newName) {
+  if (!window.supabaseClient) throw new Error('Supabase não configurado.');
+  const { error } = await window.supabaseClient
+    .from('participants')
+    .update({ name: String(newName).trim() })
+    .eq('id', id);
+  if (error) throw new Error('Erro ao atualizar participante: ' + error.message);
+};
 
-async function deleteExpenseSplit(id) {
-  const { error } = await supabase.from('expense_splits').delete().match({ id });
-  if (error) throw new Error('Erro ao excluir split: ' + error.message);
-}
+window.deleteParticipant = async function(id) {
+  if (!window.supabaseClient) throw new Error('Supabase não configurado.');
+  const { error } = await window.supabaseClient
+    .from('participants')
+    .delete()
+    .eq('id', id);
+  if (error) throw new Error('Erro ao excluir participante: ' + error.message);
+};
 
-// --- Funções Utilitários ---
+window.getExpenses = async function() {
+  if (!window.supabaseClient) return [];
+  const { data, error } = await window.supabaseClient
+    .from('expenses')
+    .select(`
+      *,
+      expense_splits (
+        id,
+        participant_id
+      )
+    `)
+    .order('expense_date', { ascending: false })
+    .order('created_at', { ascending: false });
+  if (error) throw new Error('Erro ao buscar despesas: ' + error.message);
+  return data || [];
+};
 
-function formatCurrency(value) {
-  return new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(value);
-}
+window.createExpense = async function(description, amountCentavos, expenseDate, paidById, participantIds) {
+  if (!window.supabaseClient) throw new Error('Supabase não configurado.');
+  const { data, error } = await window.supabaseClient
+    .from('expenses')
+    .insert([{
+      description: String(description).trim(),
+      amount: window.fromCentavos(amountCentavos),
+      expense_date: expenseDate,
+      paid_by: paidById
+    }])
+    .select();
+  if (error) throw new Error('Erro ao salvar compra: ' + error.message);
 
-function parseCentavos(value) {
-  // Converter valor em Reais para centavos inteiros
-  const num = parseFloat(value);
-  if (isNaN(num)) return 0;
-  return Math.round(num * 100); // Centavos inteiros
-}
+  const created = data && data[0];
+  if (created && Array.isArray(participantIds) && participantIds.length > 0) {
+    const splitsPayload = participantIds.map(pid => ({
+      expense_id: created.id,
+      participant_id: pid
+    }));
+    const { error: splitError } = await window.supabaseClient
+      .from('expense_splits')
+      .insert(splitsPayload);
+    if (splitError) throw new Error('Compra criada, mas erro ao salvar divisão: ' + splitError.message);
+  }
+  return created;
+};
 
-function convertToCurrency(centavos) {
-  return (centavos / 100).toFixed(2);
-}
+window.updateExpense = async function(id, description, amountCentavos, expenseDate, paidById, participantIds) {
+  if (!window.supabaseClient) throw new Error('Supabase não configurado.');
+  const { error } = await window.supabaseClient
+    .from('expenses')
+    .update({
+      description: String(description).trim(),
+      amount: window.fromCentavos(amountCentavos),
+      expense_date: expenseDate,
+      paid_by: paidById
+    })
+    .eq('id', id);
+  if (error) throw new Error('Erro ao atualizar compra: ' + error.message);
 
-// --- Exportar para index.html ---
+  const { error: delSplitError } = await window.supabaseClient
+    .from('expense_splits')
+    .delete()
+    .eq('expense_id', id);
+  if (delSplitError) throw new Error('Erro ao limpar divisão anterior: ' + delSplitError.message);
 
-window.SupabaseConfig = supabase;
+  if (Array.isArray(participantIds) && participantIds.length > 0) {
+    const splitsPayload = participantIds.map(pid => ({
+      expense_id: id,
+      participant_id: pid
+    }));
+    const { error: insSplitError } = await window.supabaseClient
+      .from('expense_splits')
+      .insert(splitsPayload);
+    if (insSplitError) throw new Error('Erro ao atualizar divisão: ' + insSplitError.message);
+  }
+};
+
+window.deleteExpense = async function(id) {
+  if (!window.supabaseClient) throw new Error('Supabase não configurado.');
+  await window.supabaseClient.from('expense_splits').delete().eq('expense_id', id);
+  const { error } = await window.supabaseClient.from('expenses').delete().eq('id', id);
+  if (error) throw new Error('Erro ao excluir compra: ' + error.message);
+};
