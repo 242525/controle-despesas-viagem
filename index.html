@@ -1,0 +1,432 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0" />
+  <title>Controle de Despesas - Viagem à Praia 🏖️</title>
+  
+  <!-- Tailwind CSS via CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  
+  <!-- Supabase JS v2 via CDN (ESM) -->
+  <script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm"></script>
+  
+  <!-- Tesseract.js v5 para OCR -->
+  <script src="https://unpkg.com/tesseract.js@v4.0.2/dist/tesseract.min.js"></script>
+  
+  <!-- Configuração do Supabase -->
+  <script type="application/javascript" defer src="config.js"></script>
+  
+  <!-- Estilos Personalizados (Paleta de Praia) -->
+  <style>
+    :root {
+      --blue-light: #e0f7fa;
+      --blue-dark: #26a69a;
+      --sand: #fff8e1;
+      --white: #ffffff;
+      --green: #4caf50;
+      --red: #ef5350;
+    }
+
+    body {
+      font-family: 'Segoe UI', system-ui, sans-serif;
+      background: linear-gradient(180deg, var(--sand) 0%, var(--blue-light) 60%);
+      min-height: 100vh;
+      color: #2c3e50;
+    }
+
+    .tab-active {
+      border-bottom: 4px solid var(--blue-dark);
+      color: var(--blue-dark);
+      font-weight: bold;
+    }
+
+    /* Toast Animation */
+    @keyframes slideInFromRight {
+      from { transform: translateX(100%); opacity: 0; }
+      to { transform: translateX(0); opacity: 1; }
+    }
+
+    .toast-enter {
+      animation: slideInFromRight 0.3s ease-out forwards;
+    }
+
+    /* Modal Animation */
+    @keyframes modalFadeIn {
+      from { opacity: 0; transform: translateY(-20px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    .modal-enter {
+      animation: modalFadeIn 0.2s ease-out forwards;
+    }
+    
+    /* Loading Spinner */
+    .spinner {
+      border: 3px solid #f3f3f3;
+      border-top: 3px solid var(--blue-dark);
+      border-radius: 50%;
+      width: 24px;
+      height: 24px;
+      animation: spin 1s linear infinite;
+    }
+
+    @keyframes spin {
+      0% { transform: rotate(0deg); }
+      100% { transform: rotate(360deg); }
+    }
+  </style>
+</head>
+<body class="bg-gradient-to-b from-yellow-50 to-blue-50">
+
+  <!-- Header -->
+  <header class="bg-white/80 backdrop-blur-md shadow-sm sticky top-0 z-40">
+    <div class="max-w-3xl mx-auto px-4 py-3">
+      <h1 class="text-xl font-bold text-blue-700 flex items-center gap-2">
+        <span>🏖️</span> Controle de Despesas - Viagem à Praia (27/12 a 03/01)
+      </h1>
+    </div>
+    
+    <!-- Tabs Navigation -->
+    <nav class="flex overflow-x-auto gap-2 pb-2 scrollbar-hide">
+      <button onclick="switchTab('summary')" id="tab-summary" class="tab-btn px-4 py-2 rounded-full bg-blue-600 text-white tab-active whitespace-nowrap flex items-center gap-1">
+        📊 Resumo & Saldos
+      </button>
+      <button onclick="switchTab('expenses')" id="tab-expenses" class="tab-btn px-4 py-2 rounded-full bg-gray-200 hover:bg-blue-50 text-gray-700 whitespace-nowrap flex items-center gap-1">
+        🛒 Compras
+      </button>
+      <button onclick="switchTab('add')" id="tab-add" class="tab-btn px-4 py-2 rounded-full bg-gray-200 hover:bg-blue-50 text-gray-700 whitespace-nowrap flex items-center gap-1">
+        ➕ Nova Compra / Foto
+      </button>
+      <button onclick="switchTab('family')" id="tab-family" class="tab-btn px-4 py-2 rounded-full bg-gray-200 hover:bg-blue-50 text-gray-700 whitespace-nowrap flex items-center gap-1">
+        👨‍👩‍👧‍👦 Família
+      </button>
+    </nav>
+  </header>
+
+  <!-- Main Content Area -->
+  <main class="max-w-3xl mx-auto px-4 py-6 pb-20">
+    
+    <!-- Tab: Resumo & Saldos -->
+    <section id="tab-summary" class="tab-content fade-in">
+      <!-- Acerto de Contas Section -->
+      <div class="bg-white rounded-xl shadow-md p-5 mb-6 border-l-4 border-blue-500">
+        <h2 class="text-lg font-bold text-gray-800 flex items-center gap-2 mb-3">
+          <span>💰</span> Acerto de Contas (03/01/2027)
+        </h2>
+        
+        <!-- Loading State -->
+        <div id="loading-acerto" class="flex justify-center py-8 text-blue-600">
+          <span class="spinner mr-2"></span> Calculando...
+        </div>
+
+        <!-- Acerto Cards -->
+        <div id="acerto-results" class="space-y-3 hidden">
+          <p class="text-sm text-gray-500 mb-2">Calcular transferências mínimas para zerar todos os saldos:</p>
+          
+          <div id="transfer-list" class="divide-y divide-blue-100"></div>
+        </div>
+
+        <button onclick="calculateSettlement()" class="mt-3 w-full bg-gradient-to-r from-blue-500 to-teal-400 hover:from-blue-600 hover:to-teal-500 text-white font-semibold py-2 px-4 rounded-lg shadow-md transition-colors">
+          🔄 Recalcular Acerto de Contas
+        </button>
+
+        <p class="text-xs text-gray-400 mt-3 text-center">Baseado em todas as compras registradas até 03/01/2027</p>
+      </div>
+
+      <!-- Global Stats -->
+      <div class="bg-gradient-to-r from-blue-500 to-teal-500 rounded-xl shadow-md p-5 mb-6 text-white">
+        <h2 class="text-lg font-bold flex items-center gap-2 mb-3">📈 Estatísticas Globais</h2>
+        <div class="grid grid-cols-3 gap-4 text-center">
+          <div>
+            <p class="text-blue-100 text-xs uppercase tracking-wide">Total Despesas</p>
+            <p id="total-spent" class="text-xl font-bold mt-1">R$ 0,00</p>
+          </div>
+          <div>
+            <p class="text-blue-100 text-xs uppercase tracking-wide">Por Participante (Média)</p>
+            <p id="avg-per-person" class="text-xl font-bold mt-1">R$ 0,00</p>
+          </div>
+          <div>
+            <p class="text-blue-100 text-xs uppercase tracking-wide">Total Acumulado</p>
+            <p id="total-accumulated" class="text-xl font-bold mt-1">R$ 0,00</p>
+          </div>
+        </div>
+      </div>
+
+      <!-- Individual Participant Cards -->
+      <h2 class="text-lg font-bold text-gray-800 mb-3 flex items-center gap-2">
+        👥 Saldos Individuais
+      </h2>
+      <div id="participants-summary" class="space-y-4"></div>
+    </section>
+
+    <!-- Tab: Compras -->
+    <section id="tab-expenses" class="tab-content hidden fade-in">
+      <div class="flex justify-between items-center mb-4">
+        <h2 class="text-lg font-bold text-gray-800 flex items-center gap-2">🛒 Todas as Compras</h2>
+        <button onclick="showAddExpenseModal()" class="bg-gradient-to-r from-blue-500 to-teal-400 hover:from-blue-600 hover:to-teal-500 text-white font-semibold py-1.5 px-3 rounded-lg shadow-md transition-colors">
+          ➕ Nova Compra
+        </button>
+      </div>
+
+      <!-- Filters -->
+      <div class="bg-white rounded-xl shadow-md p-4 mb-4">
+        <label class="block text-sm font-semibold text-gray-700 mb-2">Filtrar por Participante:</label>
+        <select id="expense-filter" onchange="renderExpenses()" class="w-full bg-blue-50 border border-blue-200 rounded-lg px-3 py-2 focus:outline-none focus:border-blue-400">
+          <option value="">Todos os participantes</option>
+        </select>
+
+        <div class="mt-3 flex gap-2">
+          <input type="date" id="expense-start-date" class="flex-1 bg-gray-50 border border-gray-300 rounded-lg px-3 py-2 focus:outline-none focus:border-blue-400 text-sm" />
+          <button onclick="renderExpenses()" class="bg-blue-600 hover:bg-blue-700 text-white font-semibold px-4 py-2 rounded-lg whitespace-nowrap">
+            🔄 Aplicar Filtro
+          </button>
+        </div>
+
+        <p id="no-expenses" class="hidden text-sm text-gray-500 mt-3 text-center py-6">📭 Nenhuma compra encontrada.</p>
+      </div>
+
+      <!-- Expenses List -->
+      <div id="expenses-list" class="space-y-4"></div>
+    </section>
+
+    <!-- Tab: Nova Compra / Foto -->
+    <section id="tab-add" class="tab-content hidden fade-in">
+      <h2 class="text-lg font-bold text-gray-800 mb-3 flex items-center gap-2">➕ Nova Compra ou Leitura de Recibo</h2>
+
+      <!-- Quick Add Button -->
+      <button onclick="quickAddExpense()" class="w-full bg-gradient-to-r from-blue-500 to-teal-400 hover:from-blue-600 hover:to-teal-500 text-white font-bold py-3 px-4 rounded-xl shadow-lg mb-4 transition-colors">
+        ⚡ Lançar Outro Item da Mesma Nota (mantém data e pagador)
+      </button>
+
+      <!-- Photo Capture -->
+      <div class="bg-gradient-to-br from-green-50 to-blue-50 rounded-xl p-5 shadow-md mb-4 border-l-4 border-green-400">
+        <h3 class="font-semibold text-gray-800 mb-2 flex items-center gap-2">📸 Leitura de Recibo (OCR)</h3>
+        <p class="text-sm text-gray-600 mb-3">Toque para abrir câmera ou galeria e extrair automaticamente o valor total.</p>
+        
+        <!-- Progress Bar -->
+        <div id="ocr-progress" class="hidden">
+          <div class="flex justify-between items-center mb-1">
+            <span class="text-sm font-semibold text-blue-700">Lendo recibo...</span>
+            <span id="ocr-percent" class="text-xs text-gray-500">0%</span>
+          </div>
+          <div class="w-full bg-blue-200 rounded-full h-2 overflow-hidden">
+            <div id="ocr-bar" class="bg-gradient-to-r from-blue-500 to-teal-400 h-2 w-0 transition-all duration-300"></div>
+          </div>
+        </div>
+
+        <!-- Photo Input -->
+        <input type="file" id="photo-input" accept="image/*" capture="environment" onchange="capturePhoto(this)" class="hidden">
+        
+        <button onclick="document.getElementById('photo-input').click()" class="w-full bg-gradient-to-r from-green-500 to-emerald-400 hover:from-green-600 hover:to-emerald-500 text-white font-bold py-2 px-4 rounded-lg shadow-md transition-colors">
+          📷 Capturar Foto de Recibo
+        </button>
+
+        <div id="ocr-result" class="hidden mt-3 p-3 bg-white rounded border border-green-200"></div>
+      </div>
+
+      <!-- Manual Expense Form -->
+      <form id="expense-form" onsubmit="handleExpenseSubmit(event)" class="bg-white rounded-xl shadow-md p-5">
+        <div class="space-y-4">
+          <!-- Description -->
+          <div>
+            <label for="description-input" class="block text-sm font-semibold text-gray-700 mb-1">Descrição da Compra</label>
+            <input type="text" id="description-input" name="description" required placeholder="Ex: Mercado - Frutas, Carnes, Bebidas..." 
+                   class="w-full bg-gray-50 border border-gray-300 rounded-lg px-4 py-2.5 focus:outline-none focus:border-blue-400 transition-colors">
+          </div>
+
+          <!-- Amount -->
+          <div>
+            <label for="amount-input" class="block text-sm font-semibold text-gray-700 mb-1">Valor (R$)</label>
+            <input type="number" id="amount-input" name="amount" required placeholder="Ex: 59.87" step="0.01" min="0.01" 
+                   class="w-full bg-gray-50 border border-gray-300 rounded-lg px-4 py-2.5 focus:outline-none focus:border-blue-400 transition-colors">
+          </div>
+
+          <!-- Date -->
+          <div>
+            <label for="expense-date-input" class="block text-sm font-semibold text-gray-700 mb-1">Data da Compra</label>
+            <input type="date" id="expense-date-input" name="expense_date" required 
+                   class="w-full bg-gray-50 border border-gray-300 rounded-lg px-4 py-2.5 focus:outline-none focus:border-blue-400 transition-colors">
+          </div>
+
+          <!-- Paid By -->
+          <div>
+            <label for="paid-by-select" class="block text-sm font-semibold text-gray-700 mb-1">Quem Pagou</label>
+            <select id="paid-by-select" name="paid_by" required 
+                    onchange="autoSelectParticipate()"
+                    class="w-full bg-gray-50 border border-gray-300 rounded-lg px-4 py-2.5 focus:outline-none focus:border-blue-400 transition-colors">
+              <option value="">Selecione o participante...</option>
+            </select>
+          </div>
+
+          <!-- Participants Selection -->
+          <div>
+            <label class="block text-sm font-semibold text-gray-700 mb-1">Participantes desta Compra</label>
+            <div id="participants-select" class="space-y-2 max-h-48 overflow-y-auto"></div>
+          </div>
+
+          <!-- Submit Button -->
+          <button type="submit" id="submit-expense-btn" disabled 
+                  class="w-full bg-gradient-to-r from-blue-500 to-teal-400 hover:from-blue-600 hover:to-teal-500 text-white font-bold py-3 px-4 rounded-lg shadow-md transition-colors opacity-50 cursor-not-allowed">
+            💾 Salvar Compra
+          </button>
+        </div>
+      </form>
+
+      <!-- Edit Expense Modal -->
+      <dialog id="edit-expense-modal" class="modal-backdrop z-50">
+        <div class="modal-content bg-white rounded-xl shadow-2xl max-w-md mx-auto p-6 modal-enter">
+          <h3 class="text-lg font-bold text-gray-800 mb-4 flex items-center gap-2">✏️ Editar Compra</h3>
+          
+          <form id="edit-expense-form" onsubmit="handleEditExpense(event)" class="space-y-4">
+            <input type="hidden" id="edit-id" name="id">
+            
+            <div>
+              <label for="edit-description-input" class="block text-sm font-semibold text-gray-700 mb-1">Descrição</label>
+              <input type="text" id="edit-description-input" name="description" required 
+                     class="w-full bg-gray-50 border border-gray-300 rounded-lg px-4 py-2.5 focus:outline-none focus:border-blue-400">
+            </div>
+
+            <div>
+              <label for="edit-amount-input" class="block text-sm font-semibold text-gray-700 mb-1">Valor (R$)</label>
+              <input type="number" id="edit-amount-input" name="amount" required step="0.01" min="0.01" 
+                     class="w-full bg-gray-50 border border-gray-300 rounded-lg px-4 py-2.5 focus:outline-none focus:border-blue-400">
+            </div>
+
+            <div>
+              <label for="edit-expense-date-input" class="block text-sm font-semibold text-gray-700 mb-1">Data</label>
+              <input type="date" id="edit-expense-date-input" name="expense_date" required 
+                     class="w-full bg-gray-50 border border-gray-300 rounded-lg px-4 py-2.5 focus:outline-none focus:border-blue-400">
+            </div>
+
+            <div>
+              <label for="edit-paid-by-select" class="block text-sm font-semibold text-gray-700 mb-1">Quem Pagou</label>
+              <select id="edit-paid-by-select" name="paid_by" required 
+                      onchange="autoSelectParticipate()"
+                      class="w-full bg-gray-50 border border-gray-300 rounded-lg px-4 py-2.5 focus:outline-none focus:border-blue-400">
+                <option value="">Selecione o participante...</option>
+              </select>
+            </div>
+
+            <div>
+              <label class="block text-sm font-semibold text-gray-700 mb-1">Participantes</label>
+              <div id="edit-participants-select" class="space-y-2 max-h-48 overflow-y-auto"></div>
+            </div>
+
+            <button type="submit" class="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold py-2.5 px-4 rounded-lg transition-colors">
+              💾 Salvar Alterações
+            </button>
+          </form>
+
+          <div class="flex gap-3 mt-4">
+            <button onclick="closeModal('edit-expense-modal')" class="flex-1 bg-gray-200 hover:bg-gray-300 text-gray-800 font-semibold py-2.5 px-4 rounded-lg transition-colors">Cancelar</button>
+          </div>
+        </div>
+
+        <!-- Delete Confirmation Modal -->
+        <dialog id="confirm-delete-modal" class="modal-backdrop z-50">
+          <div class="modal-content bg-white rounded-xl shadow-2xl max-w-md mx-auto p-6 modal-enter">
+            <h3 class="text-lg font-bold text-gray-800 mb-4 flex items-center gap-2">⚠️ Confirmar Exclusão</h3>
+            
+            <p id="delete-reason" class="text-sm text-gray-700 mb-4"></p>
+
+            <div id="delete-expense-id" class="hidden text-xs font-semibold text-blue-600 py-2 px-3 bg-blue-50 rounded-lg inline-block"></div>
+
+            <button onclick="confirmDelete()" class="w-full bg-red-600 hover:bg-red-700 text-white font-bold py-3 px-4 rounded-lg transition-colors">
+              🗑️ Sim, Excluir
+            </button>
+
+            <button onclick="closeModal('confirm-delete-modal')" class="flex-1 mt-2 bg-gray-200 hover:bg-gray-300 text-gray-800 font-semibold py-2.5 px-4 rounded-lg transition-colors">Cancelar</button>
+          </div>
+        </dialog>
+
+      <!-- Add Expense Modal -->
+      <dialog id="add-expense-modal" class="modal-backdrop z-50">
+        <div class="modal-content bg-white rounded-xl shadow-2xl max-w-md mx-auto p-6 modal-enter">
+          <h3 class="text-lg font-bold text-gray-800 mb-4 flex items-center gap-2">➕ Nova Compra</h3>
+          
+          <form id="add-expense-form" onsubmit="handleAddExpense(event)" class="space-y-4">
+            <div>
+              <label for="new-description-input" class="block text-sm font-semibold text-gray-700 mb-1">Descrição da Compra</label>
+              <input type="text" id="new-description-input" name="description" required placeholder="Ex: Mercado - Frutas, Carnes..." 
+                     class="w-full bg-gray-50 border border-gray-300 rounded-lg px-4 py-2.5 focus:outline-none focus:border-blue-400">
+            </div>
+
+            <div>
+              <label for="new-amount-input" class="block text-sm font-semibold text-gray-700 mb-1">Valor (R$)</label>
+              <input type="number" id="new-amount-input" name="amount" required placeholder="Ex: 59.87" step="0.01" min="0.01" 
+                     class="w-full bg-gray-50 border border-gray-300 rounded-lg px-4 py-2.5 focus:outline-none focus:border-blue-400">
+            </div>
+
+            <div>
+              <label for="new-expense-date-input" class="block text-sm font-semibold text-gray-700 mb-1">Data da Compra</label>
+              <input type="date" id="new-expense-date-input" name="expense_date" required 
+                     class="w-full bg-gray-50 border border-gray-300 rounded-lg px-4 py-2.5 focus:outline-none focus:border-blue-400">
+            </div>
+
+            <div>
+              <label for="new-paid-by-select" class="block text-sm font-semibold text-gray-700 mb-1">Quem Pagou</label>
+              <select id="new-paid-by-select" name="paid_by" required 
+                      onchange="autoSelectParticipate()"
+                      class="w-full bg-gray-50 border border-gray-300 rounded-lg px-4 py-2.5 focus:outline-none focus:border-blue-400">
+                <option value="">Selecione o participante...</option>
+              </select>
+            </div>
+
+            <div>
+              <label class="block text-sm font-semibold text-gray-700 mb-1">Participantes desta Compra</label>
+              <div id="new-participants-select" class="space-y-2 max-h-48 overflow-y-auto"></div>
+            </div>
+
+            <button type="submit" class="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold py-3 px-4 rounded-lg transition-colors">
+              💾 Salvar Compra
+            </button>
+          </form>
+
+          <div class="flex gap-3 mt-4">
+            <button onclick="closeModal('add-expense-modal')" class="flex-1 bg-gray-200 hover:bg-gray-300 text-gray-800 font-semibold py-2.5 px-4 rounded-lg transition-colors">Cancelar</button>
+          </div>
+        </div>
+      </dialog>
+
+    <!-- Add Participant Modal -->
+    <dialog id="add-participant-modal" class="modal-backdrop z-50">
+      <div class="modal-content bg-white rounded-xl shadow-2xl max-w-md mx-auto p-6 modal-enter">
+        <h3 class="text-lg font-bold text-gray-800 mb-4 flex items-center gap-2">➕ Novo Participante</h3>
+        
+        <form id="add-participant-form" onsubmit="handleAddParticipant(event)" class="space-y-4">
+          <div>
+            <label for="new-name-input" class="block text-sm font-semibold text-gray-700 mb-1">Nome Completo</label>
+            <input type="text" id="new-name-input" name="name" required placeholder="Ex: Maria Silva, João Santos..." 
+                   class="w-full bg-gray-50 border border-gray-300 rounded-lg px-4 py-2.5 focus:outline-none focus:border-blue-400">
+          </div>
+
+          <button type="submit" class="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold py-2.5 px-4 rounded-lg transition-colors">
+            💾 Salvar Participante
+          </button>
+        </form>
+
+        <div class="flex gap-3 mt-4">
+          <button onclick="closeModal('add-participant-modal')" class="flex-1 bg-gray-200 hover:bg-gray-300 text-gray-800 font-semibold py-2.5 px-4 rounded-lg transition-colors">Cancelar</button>
+        </div>
+      </div>
+    </dialog>
+
+  </section>
+
+  <!-- Toast Container -->
+  <div id="toast-container" class="fixed top-20 right-4 z-50 space-y-2"></div>
+
+  <!-- Footer -->
+  <footer class="text-center py-6 text-sm text-gray-500">
+    <p>Viagem à Praia: <span class="font-semibold text-blue-700">27/12/2026 - 03/01/2027</span></p>
+    <p class="mt-1">Despesas sincronizadas em tempo real via Supabase 🌊</p>
+  </footer>
+
+  <!-- Scripts -->
+  <script src="participants.js" defer></script>
+  <script src="expenses.js" defer></script>
+  <script src="ocr.js" defer></script>
+
+</body>
+</html>
